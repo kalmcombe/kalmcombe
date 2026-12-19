@@ -1,0 +1,16 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+authors = ["Kai Tomotake <kaitomotake@mail.rust-lang.jp>"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.lints.clippy]
+suspicious = "warn"
+complexity = "warn"
+perf = "warn"
+style = "warn"
