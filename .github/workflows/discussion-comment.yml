@@ -14,8 +14,7 @@ on:
         description: "Comment body (Markdown)"
         required: true
 
-permissions:
-  discussions: write
+permissions: {}
 
 jobs:
   post:
@@ -23,7 +22,7 @@ jobs:
     steps:
       - name: Post comment
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.AUTOMATION_TOKEN }}
           NUMBER: ${{ inputs.discussion_number }}
           REPLY_TO: ${{ inputs.reply_to }}
           BODY: ${{ inputs.body }}
