@@ -1,5 +1,4 @@
 name: Post discussion comment
-
 on:
   workflow_dispatch:
     inputs:
@@ -13,9 +12,7 @@ on:
       body:
         description: "Comment body (Markdown)"
         required: true
-
 permissions: {}
-
 jobs:
   post:
     runs-on: ubuntu-latest
