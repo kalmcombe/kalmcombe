@@ -1,5 +1,4 @@
 name: Post discussion comment
-
 on:
   workflow_dispatch:
     inputs:
@@ -13,17 +12,14 @@ on:
       body:
         description: "Comment body (Markdown)"
         required: true
-
-permissions:
-  discussions: write
-
+permissions: {}
 jobs:
   post:
     runs-on: ubuntu-latest
     steps:
       - name: Post comment
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.AUTOMATION_TOKEN }}
           NUMBER: ${{ inputs.discussion_number }}
           REPLY_TO: ${{ inputs.reply_to }}
           BODY: ${{ inputs.body }}
