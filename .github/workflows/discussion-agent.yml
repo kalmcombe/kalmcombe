@@ -1,13 +1,10 @@
 name: Discussion Agent
-
 on:
   discussion:
     types: [created]
   discussion_comment:
     types: [created]
-
 permissions: {}
-
 jobs:
   fire:
     runs-on: ubuntu-latest
