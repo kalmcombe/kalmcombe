@@ -4,12 +4,14 @@
 //!
 //! Parsing does not stop at the first error. On a syntax error, the parser
 //! skips tokens up to the end of the statement (`;`), the end of the block
-//! (`}`) or the next item, and continues. Lexical errors are reported in the
-//! same way.
+//! (`}`) or the next item, and continues.
+//!
+//! Lexical errors are collected from the token stream before the parser sees
+//! the tokens, so every one of them is reported exactly once, wherever it is.
 
 use std::fmt;
 
-use lalrpop_util::{ErrorRecovery, ParseError, lalrpop_mod};
+use lalrpop_util::{ParseError, lalrpop_mod};
 
 use crate::{
     ast::{BinaryOp, Expr, ExprKind, Program, Span, UnaryOp},
@@ -126,40 +128,33 @@ fn expected_tokens(expected: Vec<String>) -> Vec<String> {
 /// Parses source code into a [`Program`].
 ///
 /// Returns all lexical and syntax errors if there are any.
-pub fn parse(source: &str) -> Result<Program<'_>, Vec<Error>> {
-    let mut errors = Vec::new();
-    let tokens = Lexer::new(source).map(Ok::<_, LexError>);
-    let result = grammar::ProgramParser::new().parse(&mut errors, tokens);
-    match result {
-        Ok(program) if errors.is_empty() => Ok(program),
-        Ok(_) => Err(errors),
-        Err(e) => {
-            errors.push(Error::from(e));
-            Err(errors)
-        }
-    }
-}
-
-/// Records an error the parser recovered from.
 ///
-/// Lexical errors in the tokens skipped during recovery are recorded too.
-pub(crate) fn push_recovered(
-    errors: &mut Vec<Error>,
-    recovery: ErrorRecovery<usize, Token<'_>, LexError>,
-) {
-    let error = Error::from(recovery.error);
-    let span = error.span;
-    errors.push(error);
-    for (start, token, end) in recovery.dropped_tokens {
-        // The token that caused the error may also be dropped.
-        if let Token::Error(e) = token
-            && Span::new(start, end) != span
-        {
-            errors.push(Error {
+/// The errors are sorted by position.
+pub fn parse(source: &str) -> Result<Program<'_>, Vec<Error>> {
+    let mut lex_errors = Vec::new();
+    let tokens = Lexer::new(source).inspect(|&(start, token, end)| {
+        if let Token::Error(e) = token {
+            lex_errors.push(Error {
                 kind: ErrorKind::Lex(e),
                 span: Span::new(start, end),
             });
         }
+    });
+
+    let mut errors = Vec::new();
+    let result = grammar::ProgramParser::new().parse(&mut errors, tokens.map(Ok::<_, LexError>));
+    if let Err(e) = result.as_ref() {
+        errors.push(Error::from(e.clone()));
+    }
+
+    // A syntax error at a lexical error token is already in `lex_errors`.
+    errors.retain(|e| !matches!(e.kind, ErrorKind::Lex(_)));
+    errors.append(&mut lex_errors);
+    errors.sort_by_key(|e| e.span.start);
+
+    match result {
+        Ok(program) if errors.is_empty() => Ok(program),
+        _ => Err(errors),
     }
 }
 
@@ -545,6 +540,26 @@ mod tests {
                 (ErrorKind::Lex(LexError::UnexpectedCharacter), 4..5),
                 (ErrorKind::Lex(LexError::InvalidIntegerLiteral), 28..31),
                 (ErrorKind::Lex(LexError::UnexpectedCharacter), 32..33),
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_lexical_errors_removed_from_stack() {
+        // `0x` has been shifted when the error is found at `1`, and is popped
+        // from the stack during recovery.
+        assert_eq!(
+            errors("define main() { print 0x 1; print 2 @; }"),
+            [
+                (ErrorKind::Lex(LexError::InvalidIntegerLiteral), 22..24),
+                (
+                    unexpected(&[
+                        "as", "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&",
+                        "||", ";"
+                    ]),
+                    25..26
+                ),
+                (ErrorKind::Lex(LexError::UnexpectedCharacter), 36..37),
             ]
         );
     }
