@@ -1,0 +1,217 @@
+use crate::{
+    ast::*,
+    lexer::{LexError, Token},
+    parser::{Error, ErrorKind, binary, unary},
+};
+
+grammar<'a, 'err>(errors: &'err mut Vec<Error>);
+
+extern {
+    type Location = usize;
+    type Error = LexError;
+
+    enum Token<'a> {
+        "define" => Token::Define,
+        "let" => Token::Let,
+        "if" => Token::If,
+        "elif" => Token::Elif,
+        "else" => Token::Else,
+        "while" => Token::While,
+        "continue" => Token::Continue,
+        "break" => Token::Break,
+        "return" => Token::Return,
+        "print" => Token::Print,
+        "type" => Token::Type,
+        "as" => Token::As,
+        "true" => Token::True,
+        "false" => Token::False,
+        "ident" => Token::Ident(<&'a str>),
+        "integer" => Token::Integer(<u64>),
+        "+" => Token::Plus,
+        "-" => Token::Minus,
+        "*" => Token::Star,
+        "/" => Token::Slash,
+        "%" => Token::Percent,
+        "!" => Token::Bang,
+        "==" => Token::EqEq,
+        "!=" => Token::NotEq,
+        "<" => Token::Lt,
+        "<=" => Token::Le,
+        ">" => Token::Gt,
+        ">=" => Token::Ge,
+        "&&" => Token::AndAnd,
+        "||" => Token::OrOr,
+        "=" => Token::Eq,
+        ";" => Token::Semicolon,
+        "," => Token::Comma,
+        ":" => Token::Colon,
+        "->" => Token::Arrow,
+        "(" => Token::LParen,
+        ")" => Token::RParen,
+        "{" => Token::LBrace,
+        "}" => Token::RBrace,
+        "lex error" => Token::Error(<LexError>),
+    }
+}
+
+// Zero or more `T`s separated by `,`, without a trailing `,`.
+Comma<T>: Vec<T> = {
+    => Vec::new(),
+    <first:T> <rest:("," <T>)*> => {
+        let mut v = vec![first];
+        v.extend(rest);
+        v
+    },
+};
+
+pub Program: Program<'a> = <items:Item*> => Program { items: items.into_iter().flatten().collect() };
+
+Item: Option<Item<'a>> = {
+    Function => Some(Item::Function(<>)),
+    TypeDef => Some(Item::TypeDef(<>)),
+    // Skips tokens up to the next item.
+    <e:!> => {
+        errors.push(Error::from(e.error));
+        None
+    },
+};
+
+Function: Function<'a> =
+    <l:@L> "define" <name:Ident> "(" <params:Comma<Param>> ")" <return_type:("->" <TypeName>)?> <body:Block> <r:@R> =>
+        Function { name, params, return_type, body, span: Span::new(l, r) };
+
+Param: Param<'a> = <l:@L> <name:Ident> ":" <ty:TypeName> <r:@R> => Param { name, ty, span: Span::new(l, r) };
+
+TypeDef: TypeDef<'a> =
+    <l:@L> "type" <name:Ident> "=" <ty:TypeName> ";" <r:@R> => TypeDef { name, ty, span: Span::new(l, r) };
+
+Ident: Ident<'a> = <l:@L> <name:"ident"> <r:@R> => Ident { name, span: Span::new(l, r) };
+
+TypeName: TypeName<'a> = <l:@L> <name:"ident"> <r:@R> => TypeName { name, span: Span::new(l, r) };
+
+Block: Block<'a> = {
+    <l:@L> "{" <stmts:Stmt*> "}" <r:@R> => Block { stmts, span: Span::new(l, r) },
+    // Skips tokens up to the end of the block.
+    <l:@L> "{" <mut stmts:Stmt*> <el:@L> <e:!> <er:@R> "}" <r:@R> => {
+        errors.push(Error::from(e.error));
+        stmts.push(Stmt { kind: StmtKind::Error, span: Span::new(el, er) });
+        Block { stmts, span: Span::new(l, r) }
+    },
+};
+
+Stmt: Stmt<'a> = <l:@L> <kind:StmtKind> <r:@R> => Stmt { kind, span: Span::new(l, r) };
+
+StmtKind: StmtKind<'a> = {
+    "print" <Expr> ";" => StmtKind::Print(<>),
+    "while" <cond:Expr> <body:Block> => StmtKind::While { cond, body },
+    "if" <first:CondBlock> <rest:("elif" <CondBlock>)*> <else_block:("else" <Block>)?> => {
+        let mut branches = vec![first];
+        branches.extend(rest);
+        StmtKind::If { branches, else_block }
+    },
+    "let" <name:Ident> <ty:(":" <TypeName>)?> "=" <value:Expr> ";" => StmtKind::Let { name, ty, value },
+    <name:Ident> "=" <value:Expr> ";" => StmtKind::Assign { name, value },
+    "continue" ";" => StmtKind::Continue,
+    "break" ";" => StmtKind::Break,
+    "return" <Expr?> ";" => StmtKind::Return(<>),
+    <Expr> ";" => StmtKind::Expr(<>),
+    // Skips tokens up to the end of the statement.
+    <e:!> ";" => {
+        errors.push(Error::from(e.error));
+        StmtKind::Error
+    },
+};
+
+CondBlock: CondBlock<'a> = <cond:Expr> <block:Block> => CondBlock { cond, block };
+
+pub Expr: Expr<'a> = Or;
+
+Or: Expr<'a> = {
+    <l:@L> <lhs:Or> "||" <rhs:And> <r:@R> => binary(BinaryOp::Or, lhs, rhs, l, r),
+    And,
+};
+
+And: Expr<'a> = {
+    <l:@L> <lhs:And> "&&" <rhs:Equality> <r:@R> => binary(BinaryOp::And, lhs, rhs, l, r),
+    Equality,
+};
+
+// Comparison and equality operators are non-associative.
+Equality: Expr<'a> = {
+    <l:@L> <lhs:Compare> <op:EqualityOp> <rhs:Compare> <r:@R> => binary(op, lhs, rhs, l, r),
+    Compare,
+};
+
+EqualityOp: BinaryOp = {
+    "==" => BinaryOp::Eq,
+    "!=" => BinaryOp::Ne,
+};
+
+Compare: Expr<'a> = {
+    <l:@L> <lhs:Sum> <op:CompareOp> <rhs:Sum> <r:@R> => binary(op, lhs, rhs, l, r),
+    Sum,
+};
+
+CompareOp: BinaryOp = {
+    "<" => BinaryOp::Lt,
+    "<=" => BinaryOp::Le,
+    ">" => BinaryOp::Gt,
+    ">=" => BinaryOp::Ge,
+};
+
+Sum: Expr<'a> = {
+    <l:@L> <lhs:Sum> <op:SumOp> <rhs:Product> <r:@R> => binary(op, lhs, rhs, l, r),
+    Product,
+};
+
+SumOp: BinaryOp = {
+    "+" => BinaryOp::Add,
+    "-" => BinaryOp::Sub,
+};
+
+Product: Expr<'a> = {
+    <l:@L> <lhs:Product> <op:ProductOp> <rhs:Cast> <r:@R> => binary(op, lhs, rhs, l, r),
+    Cast,
+};
+
+ProductOp: BinaryOp = {
+    "*" => BinaryOp::Mul,
+    "/" => BinaryOp::Div,
+    "%" => BinaryOp::Rem,
+};
+
+Cast: Expr<'a> = {
+    <l:@L> <expr:Cast> "as" <ty:TypeName> <r:@R> =>
+        Expr { kind: ExprKind::Cast { expr: Box::new(expr), ty }, span: Span::new(l, r) },
+    Unary,
+};
+
+// `-` directly followed by an integer literal is a single negative literal.
+Unary: Expr<'a> = {
+    <l:@L> "-" <n:"integer"> <r:@R> => Expr { kind: ExprKind::Integer(-i128::from(n)), span: Span::new(l, r) },
+    <l:@L> "-" <operand:NegOperand> <r:@R> => unary(UnaryOp::Neg, operand, l, r),
+    <l:@L> "!" <operand:Unary> <r:@R> => unary(UnaryOp::Not, operand, l, r),
+    <l:@L> <n:"integer"> <r:@R> => Expr { kind: ExprKind::Integer(i128::from(n)), span: Span::new(l, r) },
+    Primary,
+};
+
+// Any unary expression except a bare integer literal.
+NegOperand: Expr<'a> = {
+    <l:@L> "-" <n:"integer"> <r:@R> => Expr { kind: ExprKind::Integer(-i128::from(n)), span: Span::new(l, r) },
+    <l:@L> "-" <operand:NegOperand> <r:@R> => unary(UnaryOp::Neg, operand, l, r),
+    <l:@L> "!" <operand:Unary> <r:@R> => unary(UnaryOp::Not, operand, l, r),
+    Primary,
+};
+
+Primary: Expr<'a> = {
+    <l:@L> "true" <r:@R> => Expr { kind: ExprKind::Bool(true), span: Span::new(l, r) },
+    <l:@L> "false" <r:@R> => Expr { kind: ExprKind::Bool(false), span: Span::new(l, r) },
+    <l:@L> <name:Ident> <r:@R> => Expr { kind: ExprKind::Var(name), span: Span::new(l, r) },
+    <l:@L> <callee:Ident> "(" <args:Comma<Expr>> ")" <r:@R> =>
+        Expr { kind: ExprKind::Call { callee, args }, span: Span::new(l, r) },
+    "(" <Expr> ")",
+    <l:@L> <e:"lex error"> <r:@R> => {
+        errors.push(Error { kind: ErrorKind::Lex(e), span: Span::new(l, r) });
+        Expr { kind: ExprKind::Error, span: Span::new(l, r) }
+    },
+};
