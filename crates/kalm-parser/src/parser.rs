@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use lalrpop_util::{ParseError, lalrpop_mod};
+use lalrpop_util::{ErrorRecovery, ParseError, lalrpop_mod};
 
 use crate::{
     ast::{BinaryOp, Expr, ExprKind, Program, Span, UnaryOp},
@@ -136,6 +136,29 @@ pub fn parse(source: &str) -> Result<Program<'_>, Vec<Error>> {
         Err(e) => {
             errors.push(Error::from(e));
             Err(errors)
+        }
+    }
+}
+
+/// Records an error the parser recovered from.
+///
+/// Lexical errors in the tokens skipped during recovery are recorded too.
+pub(crate) fn push_recovered(
+    errors: &mut Vec<Error>,
+    recovery: ErrorRecovery<usize, Token<'_>, LexError>,
+) {
+    let error = Error::from(recovery.error);
+    let span = error.span;
+    errors.push(error);
+    for (start, token, end) in recovery.dropped_tokens {
+        // The token that caused the error may also be dropped.
+        if let Token::Error(e) = token
+            && Span::new(start, end) != span
+        {
+            errors.push(Error {
+                kind: ErrorKind::Lex(e),
+                span: Span::new(start, end),
+            });
         }
     }
 }
@@ -495,6 +518,33 @@ mod tests {
             [
                 (ErrorKind::Lex(LexError::UnexpectedCharacter), 0..1),
                 (ErrorKind::Lex(LexError::UnclosedBlockComment), 19..23),
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_lexical_errors_in_skipped_tokens() {
+        assert_eq!(
+            errors("define main() { foo bar 0x @; print 1; }"),
+            [
+                (
+                    unexpected(&[
+                        "as", "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&",
+                        "||", "=", ";", "("
+                    ]),
+                    20..23
+                ),
+                (ErrorKind::Lex(LexError::InvalidIntegerLiteral), 24..26),
+                (ErrorKind::Lex(LexError::UnexpectedCharacter), 27..28),
+            ]
+        );
+        assert_eq!(
+            errors("foo @ define main() {} type 0b2 @ = int;"),
+            [
+                (unexpected(&["define", "type"]), 0..3),
+                (ErrorKind::Lex(LexError::UnexpectedCharacter), 4..5),
+                (ErrorKind::Lex(LexError::InvalidIntegerLiteral), 28..31),
+                (ErrorKind::Lex(LexError::UnexpectedCharacter), 32..33),
             ]
         );
     }

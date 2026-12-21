@@ -1,7 +1,7 @@
 use crate::{
     ast::*,
     lexer::{LexError, Token},
-    parser::{Error, ErrorKind, binary, unary},
+    parser::{Error, ErrorKind, binary, push_recovered, unary},
 };
 
 grammar<'a, 'err>(errors: &'err mut Vec<Error>);
@@ -71,7 +71,7 @@ Item: Option<Item<'a>> = {
     TypeDef => Some(Item::TypeDef(<>)),
     // Skips tokens up to the next item.
     <e:!> => {
-        errors.push(Error::from(e.error));
+        push_recovered(errors, e);
         None
     },
 };
@@ -93,7 +93,7 @@ Block: Block<'a> = {
     <l:@L> "{" <stmts:Stmt*> "}" <r:@R> => Block { stmts, span: Span::new(l, r) },
     // Skips tokens up to the end of the block.
     <l:@L> "{" <mut stmts:Stmt*> <el:@L> <e:!> <er:@R> "}" <r:@R> => {
-        errors.push(Error::from(e.error));
+        push_recovered(errors, e);
         stmts.push(Stmt { kind: StmtKind::Error, span: Span::new(el, er) });
         Block { stmts, span: Span::new(l, r) }
     },
@@ -117,7 +117,7 @@ StmtKind: StmtKind<'a> = {
     <Expr> ";" => StmtKind::Expr(<>),
     // Skips tokens up to the end of the statement.
     <e:!> ";" => {
-        errors.push(Error::from(e.error));
+        push_recovered(errors, e);
         StmtKind::Error
     },
 };
