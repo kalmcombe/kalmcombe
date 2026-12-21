@@ -1,3 +1,3 @@
-//! Kalmcombeの構文解析器です。
+//! The parser for Kalmcombe.
 
 pub mod lexer;

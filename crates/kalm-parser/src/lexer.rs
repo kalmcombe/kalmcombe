@@ -1,25 +1,26 @@
-//! 字句解析器です。
+//! The lexer.
 //!
-//! [`Lexer`]はソースコードを`(開始位置, Token, 終了位置)`の列に変換します。
-//! 位置はソースコード先頭からのバイト単位のオフセットです。
+//! [`Lexer`] converts source code into a sequence of `(start, Token, end)`.
+//! Positions are byte offsets from the beginning of the source code.
 //!
-//! 字句エラーが見つかっても解析は止まらず、[`Token::Error`]を返して続けます。
+//! Lexing does not stop at a lexical error: it yields [`Token::Error`] and
+//! continues.
 
 use std::{fmt, ops::Range};
 
 use logos::{Logos, SpannedIter};
 
-/// 字句エラーの種類です。
+/// The kind of a lexical error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LexError {
-    /// どのトークンにも当てはまらない文字です。
+    /// A character that does not start any token.
     #[default]
     UnexpectedCharacter,
-    /// 不正な整数リテラルです（`007`、`0x`、`123abc`など）。
+    /// A malformed integer literal, such as `007`, `0x` or `123abc`.
     InvalidIntegerLiteral,
-    /// `uint64`の最大値を超える整数リテラルです。
+    /// An integer literal greater than the maximum value of `uint64`.
     IntegerTooLarge,
-    /// 閉じられていないブロックコメントです。
+    /// A block comment that is not closed.
     UnclosedBlockComment,
 }
 
@@ -37,14 +38,14 @@ impl fmt::Display for LexError {
 
 impl std::error::Error for LexError {}
 
-/// トークンです。
+/// A token.
 #[derive(Logos, Debug, Clone, Copy, PartialEq, Eq)]
 #[logos(error = LexError)]
 #[logos(skip r"[\t\n\x0B\x0C\r \u{85}\u{200E}\u{200F}\u{2028}\u{2029}]+")]
 #[logos(skip(r"//[^\n]*", allow_greedy = true))]
 #[logos(skip("/\\*", callback = block_comment))]
 pub enum Token<'a> {
-    // キーワード
+    // Keywords
     #[token("define")]
     Define,
     #[token("let")]
@@ -74,18 +75,18 @@ pub enum Token<'a> {
     #[token("false")]
     False,
 
-    /// 識別子です。
+    /// An identifier.
     #[regex("[A-Za-z_][A-Za-z0-9_]*")]
     Ident(&'a str),
 
-    /// 整数リテラルです。
+    /// An integer literal.
     ///
-    /// 数字で始まり英字、数字、`_`が続く部分全体を1つのリテラルとして読み、
-    /// 正しい形式でなければ字句エラーにします。
+    /// A digit followed by any letters, digits and `_` is read as a single
+    /// literal, which is a lexical error unless it is well-formed.
     #[regex("[0-9][A-Za-z0-9_]*", integer)]
     Integer(u64),
 
-    // 記号
+    // Symbols
     #[token("+")]
     Plus,
     #[token("-")]
@@ -133,13 +134,13 @@ pub enum Token<'a> {
     #[token("}")]
     RBrace,
 
-    /// 字句エラーです。
+    /// A lexical error.
     Error(LexError),
 }
 
-/// 入れ子にできるブロックコメントを読み飛ばします。
+/// Skips a block comment, which may be nested.
 ///
-/// 開始の`/*`を読んだ後に呼ばれます。
+/// Called after the opening `/*` has been read.
 fn block_comment<'a>(lex: &mut logos::Lexer<'a, Token<'a>>) -> Result<(), LexError> {
     let rest = lex.remainder().as_bytes();
     let mut depth = 1usize;
@@ -165,7 +166,7 @@ fn block_comment<'a>(lex: &mut logos::Lexer<'a, Token<'a>>) -> Result<(), LexErr
     Err(LexError::UnclosedBlockComment)
 }
 
-/// 整数リテラルを検査し、値を求めます。
+/// Validates an integer literal and computes its value.
 fn integer<'a>(lex: &mut logos::Lexer<'a, Token<'a>>) -> Result<u64, LexError> {
     parse_integer(lex.slice())
 }
@@ -186,7 +187,7 @@ fn parse_integer(s: &str) -> Result<u64, LexError> {
             continue;
         }
         let digit = c.to_digit(radix).ok_or(LexError::InvalidIntegerLiteral)?;
-        // `0`で始まり、さらに数字が続く10進数はエラーです。
+        // A decimal literal starting with `0` followed by more digits is an error.
         if radix == 10 && has_digit && s.starts_with('0') {
             return Err(LexError::InvalidIntegerLiteral);
         }
@@ -209,15 +210,15 @@ fn parse_integer(s: &str) -> Result<u64, LexError> {
     }
 }
 
-/// `(開始位置, Token, 終了位置)`を返す字句解析器です。
+/// A lexer that yields `(start, Token, end)`.
 ///
-/// LALRPOPの外部レキサーとして使用します。
+/// Used as the external lexer for LALRPOP.
 pub struct Lexer<'a> {
     inner: SpannedIter<'a, Token<'a>>,
 }
 
 impl<'a> Lexer<'a> {
-    /// ソースコードから字句解析器を作ります。
+    /// Creates a lexer for the given source code.
     pub fn new(source: &'a str) -> Self {
         Self {
             inner: Token::lexer(source).spanned(),
