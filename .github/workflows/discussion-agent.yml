@@ -18,3 +18,4 @@ jobs:
           routine_fire_url: ${{ vars.ROUTINE_FIRE_URL }}
           routine_token: ${{ secrets.ROUTINE_TOKEN }}
           ignored_senders: hw32-rs
+          allowed_associations: OWNER,MEMBER,COLLABORATOR
