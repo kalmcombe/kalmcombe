@@ -1,0 +1,18 @@
+name: Discussion Agent
+on:
+  discussion:
+    types: [created]
+  discussion_comment:
+    types: [created]
+permissions: {}
+jobs:
+  fire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: KaiTomotake/discussion-agent@v1
+        with:
+          routine_fire_url: ${{ vars.ROUTINE_FIRE_URL }}
+          routine_token: ${{ secrets.ROUTINE_TOKEN }}
+          ignored_senders: hw32-rs
+          allowed_associations: OWNER,MEMBER,COLLABORATOR
