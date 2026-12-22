@@ -79,6 +79,37 @@ impl IntType {
             Self::Uint64 => "uint64",
         }
     }
+
+    /// Returns the size of the type in bits.
+    pub const fn bits(self) -> u32 {
+        match self {
+            Self::Int8 | Self::Uint8 => 8,
+            Self::Int16 | Self::Uint16 => 16,
+            Self::Int32 | Self::Uint32 => 32,
+            Self::Int64 | Self::Uint64 => 64,
+        }
+    }
+
+    /// Returns whether the type has negative values.
+    pub const fn is_signed(self) -> bool {
+        matches!(self, Self::Int8 | Self::Int16 | Self::Int32 | Self::Int64)
+    }
+
+    /// Returns whether `value` is in the range of the type.
+    pub const fn contains(self, value: i128) -> bool {
+        self.wrap(value) == value
+    }
+
+    /// Converts `value` to the type, keeping the low bits in two's complement.
+    pub const fn wrap(self, value: i128) -> i128 {
+        let unused = i128::BITS - self.bits();
+        let shifted = value << unused;
+        if self.is_signed() {
+            shifted >> unused
+        } else {
+            (shifted.cast_unsigned() >> unused).cast_signed()
+        }
+    }
 }
 
 impl fmt::Display for IntType {
@@ -252,6 +283,17 @@ mod tests {
         }
         assert_eq!(Type::builtin("int"), Some(Type::Int(IntType::Int32)));
         assert_eq!(Type::builtin("uint"), Some(Type::Int(IntType::Uint32)));
+    }
+
+    #[test]
+    fn wrapping() {
+        assert_eq!(IntType::Uint8.wrap(300), 44);
+        assert_eq!(IntType::Uint32.wrap(-1), 4_294_967_295);
+        assert_eq!(IntType::Int8.wrap(128), -128);
+        assert_eq!(IntType::Int64.wrap(u64::MAX.into()), -1);
+        assert_eq!(IntType::Uint64.wrap(-i128::from(u64::MAX)), 1);
+        assert!(IntType::Int8.contains(-128) && !IntType::Int8.contains(128));
+        assert!(IntType::Uint8.contains(255) && !IntType::Uint8.contains(-1));
     }
 
     #[test]
