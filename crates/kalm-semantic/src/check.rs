@@ -213,7 +213,18 @@ impl<'a> Checker<'a, '_> {
                     self.error(ErrorKind::MissingReturnValue, stmt.span)
                 }
                 (Some(value), ReturnType::Nothing) => {
-                    self.error(ErrorKind::UnexpectedReturnValue, value.span)
+                    self.errors.push(Error {
+                        kind: ErrorKind::UnexpectedReturnValue,
+                        span: value.span,
+                    });
+                    // Errors inside the value are still found. Whether it has a
+                    // value or fits a type does not matter here.
+                    if let ast::ExprKind::Call { callee, args } = &value.kind {
+                        self.call(callee, args, value.span);
+                    } else if !is_literal(value) {
+                        self.expr(value, None);
+                    }
+                    None
                 }
             },
             ast::StmtKind::Expr(expr) => match &expr.kind {
@@ -318,17 +329,22 @@ impl<'a> Checker<'a, '_> {
         // The type of the result is only related to the type of the operands in
         // arithmetic operations.
         let hint = hint.filter(|_| is_arithmetic(op));
-        let (lhs, rhs) = if is_literal(lhs) && !is_literal(rhs) {
-            let rhs = self.expr(rhs, hint)?;
-            (self.expr(lhs, Some(rhs.ty)), Some(rhs))
-        } else {
-            let lhs = self.expr(lhs, hint);
-            let rhs = match &lhs {
-                Some(lhs) => self.expr(rhs, Some(lhs.ty)),
-                None if is_literal(rhs) => None,
-                None => self.expr(rhs, None),
-            };
-            (lhs, rhs)
+        let (lhs, rhs) = match (is_literal(lhs), is_literal(rhs)) {
+            (true, true) => (self.expr(lhs, hint), self.expr(rhs, hint)),
+            (true, false) => {
+                let rhs = self.expr(rhs, hint)?;
+                (self.expr(lhs, Some(rhs.ty)), Some(rhs))
+            }
+            (false, true) => {
+                let lhs = self.expr(lhs, hint)?;
+                let rhs = self.expr(rhs, Some(lhs.ty));
+                (Some(lhs), rhs)
+            }
+            (false, false) => {
+                let lhs = self.expr(lhs, hint);
+                let lhs_ty = lhs.as_ref().map(|lhs| lhs.ty);
+                (lhs, self.expr(rhs, lhs_ty))
+            }
         };
         let (lhs, rhs) = (lhs?, rhs?);
 
@@ -373,13 +389,23 @@ impl<'a> Checker<'a, '_> {
 
     fn cast(&mut self, expr: &ast::Expr<'a>, ty: &ast::TypeName<'a>, span: Span) -> Option<Expr> {
         let ty = self.types.resolve(ty, self.errors);
-        // A literal is converted directly, without giving it a type first.
-        if let (&ast::ExprKind::Integer(value), Some(Type::Int(int))) = (&expr.kind, ty) {
-            return Some(Expr {
-                kind: ExprKind::Integer(int.wrap(value)),
-                ty: Type::Int(int),
-                span,
-            });
+        // A literal is converted directly, without giving it a type first, so its
+        // range is not checked.
+        if let &ast::ExprKind::Integer(value) = &expr.kind {
+            return match ty? {
+                Type::Int(int) => Some(Expr {
+                    kind: ExprKind::Integer(int.wrap(value)),
+                    ty: Type::Int(int),
+                    span,
+                }),
+                Type::Bool => self.error(
+                    ErrorKind::InvalidCast {
+                        from: Type::Int(DEFAULT_INT),
+                        to: Type::Bool,
+                    },
+                    span,
+                ),
+            };
         }
         if ty.is_none() && is_literal(expr) {
             return None;
@@ -911,6 +937,64 @@ mod tests {
             errors("print z + 5000000000;"),
             error(ErrorKind::UndefinedName("z".to_owned()), "z")
         );
+    }
+
+    #[test]
+    fn literals_cast_to_bool_are_not_range_checked() {
+        assert_eq!(
+            errors("print 5000000000 as bool;"),
+            error(
+                ErrorKind::InvalidCast {
+                    from: INT32,
+                    to: Type::Bool,
+                },
+                "5000000000 as bool"
+            )
+        );
+    }
+
+    #[test]
+    fn literals_in_both_operands_are_range_checked() {
+        let out_of_range = |value, ty| {
+            (
+                ErrorKind::LiteralOutOfRange { value, ty },
+                value.to_string(),
+            )
+        };
+        for op in ["+", "<", "=="] {
+            assert_eq!(
+                errors(&format!("print 3000000000 {op} 4000000000;")),
+                [
+                    out_of_range(3_000_000_000, IntType::Int32),
+                    out_of_range(4_000_000_000, IntType::Int32),
+                ]
+            );
+        }
+        assert_eq!(
+            errors("let x: int8 = 200 + 1 + 300;"),
+            [
+                out_of_range(200, IntType::Int8),
+                out_of_range(300, IntType::Int8),
+            ]
+        );
+    }
+
+    #[test]
+    fn unexpected_return_values_are_checked() {
+        assert_eq!(
+            errors("return zzz;"),
+            [
+                (ErrorKind::UnexpectedReturnValue, "zzz".to_owned()),
+                (ErrorKind::UndefinedName("zzz".to_owned()), "zzz".to_owned()),
+            ]
+        );
+        // The value itself has no further error in these cases.
+        for value in ["5000000000", "nothing()"] {
+            assert_eq!(
+                errors(&format!("return {value};")),
+                error(ErrorKind::UnexpectedReturnValue, value)
+            );
+        }
     }
 
     #[test]
