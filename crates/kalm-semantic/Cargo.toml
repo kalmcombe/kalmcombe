@@ -1,0 +1,13 @@
+[package]
+name = "kalm-semantic"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kalm-parser = { path = "../kalm-parser" }
+
+[lints]
+workspace = true
