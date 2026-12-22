@@ -92,8 +92,17 @@ impl<'a> Checker<'a, '_> {
     }
 
     /// Declares a variable in the innermost scope.
+    ///
+    /// If the scope already has a variable of that name but of another type,
+    /// it is unclear which one the name is meant to refer to, so its type
+    /// becomes unknown. Reporting the duplicate is left to the caller.
     fn declare(&mut self, name: &'a str, ty: Option<Type>) -> VarId {
         let id = VarId(self.vars.len());
+        let previous = self.scopes.last().and_then(|scope| scope.get(name));
+        let ty = match previous {
+            Some(previous) if self.vars[previous.0].1 != ty => None,
+            _ => ty,
+        };
         self.vars.push((name, ty));
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name, id);
@@ -656,6 +665,18 @@ mod tests {
                 )
             );
         }
+        // `-(128)` is an operation on `128`, unlike the literal `-128`.
+        last("let a: int8 = - 128; print a;");
+        assert_eq!(
+            errors("let a: int8 = -(128);"),
+            error(
+                ErrorKind::LiteralOutOfRange {
+                    value: 128,
+                    ty: IntType::Int8,
+                },
+                "128"
+            )
+        );
         assert_eq!(
             errors("print 2147483648;"),
             error(
@@ -995,6 +1016,36 @@ mod tests {
                 error(ErrorKind::UnexpectedReturnValue, value)
             );
         }
+    }
+
+    #[test]
+    fn duplicates_with_different_types_cause_no_further_errors() {
+        for body in ["print a + 1;", "print a && true;", "let b: int8 = a;"] {
+            for params in ["a: int, a: bool", "a: int, a: bool, a: bool"] {
+                let source = format!("define f({params}) {{ {body} }} define main() {{}}");
+                let duplicate = (ErrorKind::DuplicateParam("a".to_owned()), "a".to_owned());
+                let count = params.matches(',').count();
+                assert_eq!(errors_in(&source), vec![duplicate; count]);
+            }
+        }
+        assert_eq!(
+            errors("let a = 1; let a: bool = true; print a + 1; print !a;"),
+            error(ErrorKind::DuplicateVariable("a".to_owned()), "a")
+        );
+        // If the types are the same, the type is still known.
+        assert_eq!(
+            errors_in("define f(a: int, a: int) { print !a; } define main() {}"),
+            [
+                (ErrorKind::DuplicateParam("a".to_owned()), "a".to_owned()),
+                (
+                    ErrorKind::InvalidUnaryOperand {
+                        op: UnaryOp::Not,
+                        ty: INT32,
+                    },
+                    "!a".to_owned()
+                ),
+            ]
+        );
     }
 
     #[test]
