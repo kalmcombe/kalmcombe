@@ -25,6 +25,18 @@ pub enum ErrorKind {
     /// Holds the names in the cycle, each one defined as the next and the last
     /// one defined as the first.
     TypeCycle(Vec<String>),
+    /// A function with the name of another function.
+    DuplicateFunction(String),
+    /// A parameter with the name of another parameter of the same function.
+    DuplicateParam(String),
+    /// The program has no `main` function.
+    ///
+    /// The span is empty, since there is no source code to point at.
+    MissingMain,
+    /// `main` has parameters.
+    MainWithParams,
+    /// `main` has a return type.
+    MainWithReturnType,
 }
 
 impl fmt::Display for Error {
@@ -46,6 +58,17 @@ impl fmt::Display for Error {
                     Some(first) => write!(f, "`{first}`"),
                     None => Ok(()),
                 }
+            }
+            ErrorKind::DuplicateFunction(name) => {
+                write!(f, "function `{name}` is defined more than once")
+            }
+            ErrorKind::DuplicateParam(name) => {
+                write!(f, "parameter `{name}` is declared more than once")
+            }
+            ErrorKind::MissingMain => f.write_str("function `main` is not defined"),
+            ErrorKind::MainWithParams => f.write_str("function `main` cannot have parameters"),
+            ErrorKind::MainWithReturnType => {
+                f.write_str("function `main` cannot have a return type")
             }
         }
     }
