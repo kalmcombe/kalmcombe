@@ -88,6 +88,11 @@ impl<'a> FunctionTable<'a> {
         self.ids.get(name).copied()
     }
 
+    /// Returns the `main` function, if any.
+    pub fn main(&self) -> Option<FunctionId> {
+        self.get(MAIN)
+    }
+
     /// Returns the signature of a function in this table.
     ///
     /// # Panics
